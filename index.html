@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Neon City — Night Run</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, Arial, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #07111c; color: #fff; }
+    canvas { display: block; }
+    .panel { position: fixed; z-index: 2; background: #081522df; border: 1px solid #45e7ff55; border-radius: 12px; box-shadow: 0 0 24px #00d9ff18; backdrop-filter: blur(8px); }
+    #hud { top: 16px; left: 16px; padding: 14px 18px; min-width: 230px; }
+    #hud h1 { margin: 0 0 10px; font-size: 18px; letter-spacing: .16em; color: #53edff; }
+    #hud div { margin: 5px 0; font-size: 14px; }
+    #help { top: 16px; right: 16px; padding: 12px 16px; font-size: 13px; line-height: 1.8; }
+    #help b { color: #53edff; letter-spacing: .12em; }
+    #toast { position: fixed; z-index: 3; left: 50%; bottom: 30px; transform: translateX(-50%); padding: 11px 18px; border-radius: 999px; background: #071522e8; border: 1px solid #53edff77; font-size: 14px; text-align: center; opacity: 0; transition: opacity .25s; pointer-events: none; }
+    #toast.show { opacity: 1; }
+    #reticle { position: fixed; z-index: 1; left: 50%; top: 50%; width: 7px; height: 7px; border: 1px solid #fff9; border-radius: 50%; pointer-events: none; }
+    @media (max-width: 600px) { #hud { top: 8px; left: 8px; padding: 10px; min-width: 185px; } #help { top: auto; bottom: 8px; right: 8px; padding: 8px 11px; font-size: 11px; } #hud h1 { font-size: 15px; } #hud div { font-size: 12px; } }
+  </style>
+</head>
+<body>
+  <section id="hud" class="panel" aria-live="polite">
+    <h1>NEON CITY</h1>
+    <div id="mission">Mission: Find a car</div>
+    <div id="cash">Cash: $500</div>
+    <div id="wanted">Wanted: ☆☆☆☆☆</div>
+    <div id="speed">Speed: 0 km/h</div>
+  </section>
+  <aside id="help" class="panel"><b>CONTROLS</b><br>WASD — move / drive<br>Mouse — look around<br>E — enter / exit car<br>Shift — sprint<br>Space — handbrake<br>Esc — release mouse</aside>
+  <div id="reticle"></div>
+  <div id="toast"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+  (() => {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x101a35);
+    scene.fog = new THREE.Fog(0x101a35, 75, 210);
+    const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, 320);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0x9ccaff, 0x252038, 2.1));
+    const moon = new THREE.DirectionalLight(0xb9d7ff, 2.4);
+    moon.position.set(-35, 55, 25); moon.castShadow = true;
+    moon.shadow.mapSize.set(2048, 2048);
+    moon.shadow.camera.left = -110; moon.shadow.camera.right = 110;
+    moon.shadow.camera.top = 110; moon.shadow.camera.bottom = -110;
+    scene.add(moon);
+    const neon = (color, intensity = 1.5) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: intensity, roughness: .35 });
+    const standard = color => new THREE.MeshStandardMaterial({ color, roughness: .82 });
+
+    function box(w, h, d, color, x, y, z, parent = scene, emissive = false) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), emissive ? neon(color) : standard(color));
+      mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh;
+    }
+
+    // City ground and the two broad roads.
+    box(220, .5, 220, 0x18272c, 0, -.35, 0);
+    box(220, .12, 16, 0x252a35, 0, -.04, 0);
+    box(16, .12, 220, 0x252a35, 0, -.03, 0);
+    // Lane markings.
+    for (let p = -105; p <= 105; p += 12) {
+      box(1.2, .025, 5, 0xf3cb67, p, .03, 0);
+      box(5, .025, 1.2, 0xf3cb67, 0, .04, p);
+    }
+    // Sidewalks and randomly varied city blocks, with luminous roof signs.
+    for (let x = -90; x <= 90; x += 20) for (let z = -90; z <= 90; z += 20) {
+      if (Math.abs(x) < 20 || Math.abs(z) < 20) continue;
+      const w = 11 + Math.random() * 3, d = 11 + Math.random() * 3, h = 12 + Math.random() * 34;
+      const colors = [0x303b55, 0x4b3b58, 0x344c5a, 0x534b48];
+      box(w, h, d, colors[Math.floor(Math.random() * colors.length)], x, h / 2, z);
+      const signColor = [0xff32bb, 0x30eaff, 0x9a61ff][Math.floor(Math.random() * 3)];
+      box(w * .65, .22, .18, signColor, x, h * .72, z + d / 2 + .12, scene, true);
+      // Lit windows on the street-facing wall.
+      for (let wy = 3; wy < h - 2; wy += 4) {
+        box(.55, 1.1, .08, Math.random() > .35 ? 0x36bdd0 : 0x303953, x - 3, wy, z + d / 2 + .08, scene, true);
+        box(.55, 1.1, .08, Math.random() > .35 ? 0xf39b5d : 0x303953, x + 3, wy, z + d / 2 + .08, scene, true);
+      }
+    }
+
+    const player = new THREE.Group(); scene.add(player);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(.72, 1.05, .42), standard(0x2488d2));
+    torso.position.y = .9; torso.castShadow = true; player.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.25, 16, 16), standard(0xe9b99a));
+    head.position.y = 1.62; head.castShadow = true; player.add(head);
+    player.position.set(0, 0, 8);
+
+    const cars = [];
+    function createCar(x, z, color) {
+      const car = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2, .72, 4), standard(color));
+      body.position.y = .68; body.castShadow = true; car.add(body);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.48, .72, 2), new THREE.MeshStandardMaterial({ color: 0x72b9d1, metalness: .4, roughness: .22 }));
+      cabin.position.set(0, 1.33, -.12); cabin.castShadow = true; car.add(cabin);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.39, .39, .28, 16), standard(0x11131b));
+        wheel.rotation.z = Math.PI / 2; wheel.position.set(sx, .4, sz * 1.3); wheel.castShadow = true; car.add(wheel);
+      }
+      for (const sx of [-.65, .65]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(.38, .18, .06), neon(0x6ff7ff, 2.2));
+        lamp.position.set(sx, .72, 2.03); car.add(lamp);
+      }
+      car.position.set(x, 0, z); scene.add(car); cars.push({ mesh: car, speed: 0 }); return car;
+    }
+    createCar(5, 8, 0xd52e55); createCar(-8, -5, 0x287ca0);
+    createCar(25, 10, 0xe0b52c); createCar(-25, 15, 0x42a06b);
+
+    // Mission destination: animated glowing checkpoint on the north-south avenue.
+    const checkpoint = new THREE.Group(); scene.add(checkpoint);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3, .18, 10, 32), neon(0x36f2ff, 2.5));
+    ring.position.y = 2.2; checkpoint.add(ring);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(.18, .7, 4, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0x38dfff, transparent: true, opacity: .23, side: THREE.DoubleSide }));
+    beam.position.y = 2; checkpoint.add(beam); checkpoint.position.set(0, 0, -68);
+
+    const keys = Object.create(null);
+    let yaw = 0, pitch = .17, locked = false, inCar = null, cash = 500, wanted = 0, deliveries = 0;
+    let toastTimer;
+    const $ = id => document.getElementById(id);
+    function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2200); }
+    function updateHUD() {
+      $('cash').textContent = `Cash: $${cash}`;
+      $('wanted').textContent = `Wanted: ${'★'.repeat(wanted)}${'☆'.repeat(5 - wanted)}`;
+      $('mission').textContent = inCar ? `Mission: Reach the cyan checkpoint (${deliveries + 1})` : 'Mission: Find a car and press E';
+    }
+    function toggleCar() {
+      if (inCar) {
+        const car = inCar;
+        player.position.copy(car.position);
+        player.position.x += 2.5 * Math.cos(car.rotation.y);
+        player.position.z -= 2.5 * Math.sin(car.rotation.y);
+        player.visible = true; inCar = null; toast('You left the car.');
+      } else {
+        let nearest = null, distance = 4.5;
+        for (const c of cars) {
+          const d = Math.hypot(c.mesh.position.x - player.position.x, c.mesh.position.z - player.position.z);
+          if (d < distance) { nearest = c; distance = d; }
+        }
+        if (nearest) { inCar = nearest.mesh; player.visible = false; yaw = inCar.rotation.y; toast('Drive to the cyan checkpoint!'); }
+        else toast('Get closer to a car to enter it.');
+      }
+      updateHUD();
+    }
+    document.addEventListener('keydown', e => {
+      keys[e.code] = true;
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      if (e.code === 'KeyE' && !e.repeat) toggleCar();
+    });
+    document.addEventListener('keyup', e => { keys[e.code] = false; });
+    window.addEventListener('blur', () => { for (const key of Object.keys(keys)) keys[key] = false; });
+    renderer.domElement.addEventListener('click', () => { if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.(); });
+    document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === renderer.domElement; });
+    document.addEventListener('mousemove', e => {
+      if (!locked) return;
+      yaw -= e.movementX * .002; pitch = THREE.MathUtils.clamp(pitch - e.movementY * .002, -.35, .8);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), .04);
+      ring.rotation.y += dt * .7;
+      beam.material.opacity = .16 + Math.sin(clock.elapsedTime * 2) * .07;
+      let displaySpeed = 0;
+      if (inCar) {
+        const data = cars.find(c => c.mesh === inCar);
+        if (keys.KeyW) data.speed += 19 * dt;
+        if (keys.KeyS) data.speed -= 17 * dt;
+        data.speed *= Math.pow(keys.Space ? .88 : .992, dt * 60);
+        data.speed = THREE.MathUtils.clamp(data.speed, -11, 34);
+        const steering = THREE.MathUtils.clamp(Math.abs(data.speed) / 8, .25, 1.2);
+        if (keys.KeyA) inCar.rotation.y += dt * 1.65 * steering * Math.sign(data.speed || 1);
+        if (keys.KeyD) inCar.rotation.y -= dt * 1.65 * steering * Math.sign(data.speed || 1);
+        inCar.position.x += Math.sin(inCar.rotation.y) * data.speed * dt;
+        inCar.position.z += Math.cos(inCar.rotation.y) * data.speed * dt;
+        inCar.position.x = THREE.MathUtils.clamp(inCar.position.x, -106, 106);
+        inCar.position.z = THREE.MathUtils.clamp(inCar.position.z, -106, 106);
+        player.position.copy(inCar.position); yaw = inCar.rotation.y;
+        displaySpeed = Math.round(Math.abs(data.speed) * 3.6);
+        const goalDistance = Math.hypot(inCar.position.x - checkpoint.position.x, inCar.position.z - checkpoint.position.z);
+        if (goalDistance < 6) {
+          deliveries++; cash += 250; wanted = Math.min(5, wanted + 1);
+          checkpoint.position.set(deliveries % 2 ? 68 : -68, 0, deliveries % 3 === 0 ? 0 : (deliveries % 2 ? 0 : 68));
+          toast(`Delivery complete! +$250${wanted === 5 ? ' — maximum wanted level!' : ''}`); updateHUD();
+        }
+      } else {
+        const speed = keys.ShiftLeft || keys.ShiftRight ? 10 : 6;
+        if (keys.KeyW) { player.position.x -= Math.sin(yaw) * speed * dt; player.position.z -= Math.cos(yaw) * speed * dt; }
+        if (keys.KeyS) { player.position.x += Math.sin(yaw) * speed * dt; player.position.z += Math.cos(yaw) * speed * dt; }
+        if (keys.KeyA) { player.position.x -= Math.cos(yaw) * speed * dt; player.position.z += Math.sin(yaw) * speed * dt; }
+        if (keys.KeyD) { player.position.x += Math.cos(yaw) * speed * dt; player.position.z -= Math.sin(yaw) * speed * dt; }
+        player.position.x = THREE.MathUtils.clamp(player.position.x, -106, 106);
+        player.position.z = THREE.MathUtils.clamp(player.position.z, -106, 106);
+      }
+      $('speed').textContent = `Speed: ${displaySpeed} km/h`;
+      const target = inCar ? inCar.position : player.position;
+      const distance = inCar ? 12 : 8;
+      camera.position.set(target.x + Math.sin(yaw) * Math.cos(pitch) * distance, target.y + 3.2 + Math.sin(pitch) * distance, target.z + Math.cos(yaw) * Math.cos(pitch) * distance);
+      camera.lookAt(target.x, target.y + 1, target.z);
+      renderer.render(scene, camera);
+    }
+    animate();
+    window.addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+    });
+    updateHUD();
+    toast('Click the game to capture the mouse. Find a car!');
+  })();
+  </script>
+</body>
+</html>
